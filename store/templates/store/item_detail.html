@@ -208,7 +208,9 @@
             border-top: 0;
             border-bottom-color: var(--ink);
         }
-        .lock-badge:hover .tip, .lock-badge:focus-visible .tip, .lock-badge.open .tip { display: block; }
+        .lock-badge:focus-visible .tip, .lock-badge.open .tip { display: block; }
+        /* Touch screens keep :hover after a tap, which would pin the tooltip open; taps toggle .open instead. */
+        @media (hover: hover) { .lock-badge:hover .tip { display: block; } }
 
         /* Workspace on a 24px grid */
         .work {
@@ -1045,7 +1047,8 @@
         mounted() {
             window.addEventListener('resize', () => this.measureLayout());
             // Touch screens have no hover: a tap opens the lock's tooltip and a tap elsewhere closes it.
-            document.addEventListener('click', (event) => {
+            // pointerdown, not click: iOS doesn't send click for taps on non-clickable elements.
+            document.addEventListener('pointerdown', (event) => {
                 if (this.tipOpen && !event.target.closest('.lock-badge')) this.tipOpen = false;
             });
             // Re-measure when anything around the panes changes size: fonts, uploads arriving, a locked store opening.
