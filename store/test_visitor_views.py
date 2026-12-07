@@ -117,6 +117,27 @@ class VisitorViewsTest(TempStorageMixin, TestCase):
         self.assertNotEqual(self.item.text, 'changed')
         self.assertEqual(self.item.visitor_access, 'closed')
 
+    def add_upload(self, filename, body=b'<p>hi</p>'):
+        path = self.storage_root / self.guid / filename
+        path.write_bytes(body)
+        return Upload.objects.create(item=self.item, key=f'{self.guid}/{filename}', url='u')
+
+    def test_json_flags_html_uploads(self):
+        self.set_access('read')
+        for name in ('page.html', 'PAGE.HTM', 'notes.txt', 'html'):
+            self.add_upload(name)
+        data = self.get_json().json()
+        flags = {u['filename']: u['is_html'] for u in data['uploads']}
+        self.assertEqual(flags, {'page.html': True, 'PAGE.HTM': True, 'notes.txt': False, 'html': False, 'a.txt': False})
+
+    def test_html_download_stays_attachment(self):
+        self.set_access('read')
+        upload = self.add_upload('page.html')
+        response = self.client.get(f'/{self.guid}/upload/{upload.guid}/download/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'application/octet-stream')
+        self.assertTrue(response['Content-Disposition'].startswith('attachment'))
+
     def test_visitor_download(self):
         for access, expected in (('read', 200), ('dropbox', 200), ('closed', 403)):
             self.set_access(access)

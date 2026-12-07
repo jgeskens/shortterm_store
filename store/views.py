@@ -28,6 +28,10 @@ UPLOAD_TOKEN_SALT = 'store.upload'
 UPLOAD_TOKEN_MAX_AGE = 24 * 3600
 
 
+def is_html_name(filename):
+    return '.' in filename and filename.rsplit('.', 1)[-1].lower() in ('html', 'htm')
+
+
 def create_item_from_uuid(item_uuid: str, commit: bool = False) -> models.Item:
     item = models.Item(
         guid=uuid.UUID(item_uuid),
@@ -149,6 +153,7 @@ def item_detail(request, item_shortcut):
                         'url': reverse('upload_download', args=(str(item.guid), str(u.guid))),
                         'is_image': u.key.rsplit('.', 1)[-1].lower() in ('jpg', 'jpeg', 'png', 'gif'),
                         'is_audio': u.key.rsplit('.', 1)[-1].lower() == 'mp3',
+                        'is_html': is_html_name(u.key.rsplit('/', 1)[-1]),
                         'modified': u.modified.isoformat()
                     }
                     for u in (item.uploads.all().order_by('-modified') if in_db else ())
