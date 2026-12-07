@@ -543,6 +543,9 @@
         .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border: 1px solid #43423e; background: rgba(11, 11, 10, 0.6); color: #ecebe6; display: flex; align-items: center; justify-content: center; }
         .lb-nav:hover { border-color: #ecebe6; }
         .lb-nav.prev { left: 16px; } .lb-nav.next { right: 16px; }
+        .html-stage iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+        .html-msg { font: 12px var(--mono); color: #a3a199; text-align: center; }
+        .html-msg a { color: #ecebe6; }
 
         .toast {
             position: fixed;
@@ -744,6 +747,9 @@
                                 </button>
                                 <div class="audio-bar" v-if="audio.guid === u.guid"><i :style="{width: audio.progress + '%'}"></i></div>
                             </div>
+                            <button v-else-if="u.is_html" class="mini-thumb" @click="openHtmlPreview(u)" :aria-label="'Preview ' + u.filename">
+                                <span class="ext" v-text="extension(u.filename)"></span>
+                            </button>
                             <a v-else class="mini-thumb" :href="u.url" :aria-label="'Open ' + u.filename">
                                 <span class="ext" v-text="extension(u.filename)"></span>
                             </a>
@@ -779,6 +785,9 @@
                         </button>
                         <div class="audio-bar" v-if="audio.guid === u.guid"><i :style="{width: audio.progress + '%'}"></i></div>
                     </div>
+                    <button v-else-if="u.is_html" class="thumb" @click="openHtmlPreview(u)" :aria-label="'Preview ' + u.filename">
+                        <span class="ext" v-text="extension(u.filename)"></span>
+                    </button>
                     <a v-else class="thumb" :href="u.url" :aria-label="'Open ' + u.filename">
                         <span class="ext" v-text="extension(u.filename)"></span>
                     </a>
@@ -873,6 +882,27 @@
         </template>
     </dialog>
 
+    <dialog ref="htmlViewer" class="lightbox html-viewer" @close="closeHtmlPreview()">
+        <template v-if="htmlPreview.open">
+            <div class="lb-bar">
+                <span class="name" v-text="htmlPreview.filename"></span>
+                <span class="spacer"></span>
+                <a class="icon-btn" :href="htmlPreview.url" download aria-label="Download"><svg class="icon"><use href="#i-right"/></svg></a>
+                <button class="icon-btn" @click="$refs.htmlViewer.close()" aria-label="Close" autofocus><svg class="icon"><use href="#i-close"/></svg></button>
+            </div>
+            <div class="lb-stage html-stage">
+                <iframe v-if="htmlPreview.html !== null" :srcdoc="htmlPreview.html"
+                        sandbox="allow-popups allow-popups-to-escape-sandbox"
+                        referrerpolicy="no-referrer" :title="htmlPreview.filename"></iframe>
+                <p v-else-if="htmlPreview.error" class="html-msg">
+                    <span v-text="htmlPreview.error === 'too-large' ? 'Too large to preview (over 5 MB).' : 'Couldn\'t load this file.'"></span><br>
+                    <a :href="htmlPreview.url" download>Download it instead</a>
+                </p>
+                <p v-else class="html-msg">Loading…</p>
+            </div>
+        </template>
+    </dialog>
+
     <div v-if="toast.text" class="toast" :class="{err: toast.error}" role="status" v-text="toast.text"></div>
 </div>
 
@@ -910,6 +940,55 @@
             });
         });
         return template.innerHTML;
+    }
+
+    const HTML_PREVIEW_MAX = 5 * 1024 * 1024;
+    const HTML_PREVIEW_CSP = "default-src 'none'; img-src https: data:; style-src https: data: 'unsafe-inline'; font-src https: data:; media-src https: data:";
+
+    function emptyHtmlPreview() {
+        return {open: false, filename: '', url: null, html: null, error: null};
+    }
+
+    // Uploaded HTML runs in a sandboxed srcdoc frame without scripts. These tags go first in its
+    // head: a CSP that only lets images, styles, fonts and media load over https/data, no referrer
+    // (the store URL may carry the token), and links opening in a new tab. DOMParser rather than
+    // string search, so a "<head>" inside a comment can't catch the tags.
+    function sealHtml(html) {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const csp = doc.createElement('meta');
+        csp.setAttribute('http-equiv', 'Content-Security-Policy');
+        csp.setAttribute('content', HTML_PREVIEW_CSP);
+        const referrer = doc.createElement('meta');
+        referrer.setAttribute('name', 'referrer');
+        referrer.setAttribute('content', 'no-referrer');
+        const base = doc.createElement('base');
+        base.setAttribute('target', '_blank');
+        doc.head.prepend(csp, referrer, base);
+        return (doc.doctype ? '<!DOCTYPE html>' : '') + doc.documentElement.outerHTML;
+    }
+
+    // Reads at most HTML_PREVIEW_MAX bytes; resolves to the text, or null when the file is larger.
+    async function readCapped(response) {
+        const length = Number(response.headers.get('Content-Length'));
+        if (length > HTML_PREVIEW_MAX) {
+            if (response.body) response.body.cancel();
+            return null;
+        }
+        if (!response.body) return '';
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > HTML_PREVIEW_MAX) {
+                reader.cancel();
+                return null;
+            }
+            chunks.push(value);
+        }
+        return new TextDecoder('utf-8').decode(await new Blob(chunks).arrayBuffer());
     }
 
     function storageGet(key) {
@@ -1007,6 +1086,8 @@
                 upload: {active: false, count: 0, done: 0, loaded: 0, total: 0},
                 dragDepth: 0,
                 lightbox: {open: false, url: null, zoomed: false},
+                htmlPreview: emptyHtmlPreview(),
+                htmlPreviewSeq: 0,
                 audio: {guid: null, playing: false, progress: 0},
                 fileView: storageGet('fileView') === 'list' ? 'list' : 'grid',
                 sortColumns: [
@@ -1565,6 +1646,37 @@
             openLightbox(url) {
                 this.lightbox = {open: true, url: url, zoomed: false};
                 this.$nextTick(() => this.$refs.lightbox.showModal());
+            },
+            // HTML preview
+            async openHtmlPreview(upload) {
+                const seq = ++this.htmlPreviewSeq;
+                this.htmlPreview = {open: true, filename: upload.filename, url: upload.url, html: null, error: null};
+                this.$nextTick(() => {
+                    if (!this.$refs.htmlViewer.open) this.$refs.htmlViewer.showModal();
+                });
+                let html = null;
+                let error = null;
+                try {
+                    const response = await fetch(upload.url, {headers: itemHeaders()});
+                    if (!response.ok) {
+                        error = 'failed';
+                    } else {
+                        const text = await readCapped(response);
+                        if (text === null) error = 'too-large';
+                        else html = sealHtml(text);
+                    }
+                } catch (e) {
+                    error = 'failed';
+                }
+                if (seq !== this.htmlPreviewSeq) return;
+                this.htmlPreview.html = html;
+                this.htmlPreview.error = error;
+            },
+            closeHtmlPreview() {
+                // The close event arrives a task later; if the viewer was reopened meanwhile, keep it.
+                if (this.$refs.htmlViewer && this.$refs.htmlViewer.open) return;
+                this.htmlPreviewSeq++;
+                this.htmlPreview = emptyHtmlPreview();
             },
             stepLightbox(step) {
                 if (this.images.length < 2 || this.lightboxIndex === -1) return;
