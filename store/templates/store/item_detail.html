@@ -964,6 +964,13 @@
         const base = doc.createElement('base');
         base.setAttribute('target', '_blank');
         doc.head.prepend(csp, referrer, base);
+        // A link's own target or rel would override the base: _self would swap the sealed page
+        // for a live one inside the viewer, and rel="opener" hands the new tab a handle back.
+        doc.querySelectorAll('a, area').forEach((el) => {
+            el.removeAttribute('target');
+            el.removeAttribute('referrerpolicy');
+            el.setAttribute('rel', 'noopener noreferrer');
+        });
         return (doc.doctype ? '<!DOCTYPE html>' : '') + doc.documentElement.outerHTML;
     }
 
